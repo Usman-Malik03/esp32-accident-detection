@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle Accident Monitor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#1c2430; --muted:#6b7684; --line:#e1e5ea;
+          --ok:#2e7d32; --warn:#f57c00; --bad:#d32f2f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;
+           padding:14px 20px; background:#16202c; color:#fff; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  #conn { font-size:12px; opacity:.75; }
+  #banner { display:none; padding:12px 20px; font-weight:600; color:#fff; }
+  #banner.crash { display:block; background:var(--warn); }
+  #banner.alert { display:block; background:var(--bad); }
+  main { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:16px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:6px; }
+  .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .v { font-size:18px; font-weight:600; }
+  .muted { color:var(--muted); font-size:13px; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; }
+  .alert-item { border:1px solid var(--line); border-left:5px solid var(--warn); border-radius:8px;
+                padding:10px; margin-bottom:8px; cursor:pointer; }
+  .alert-item.ACCIDENT { border-left-color:var(--bad); }
+  .alert-item:hover { background:#f8fafc; }
+  .info { font-size:13px; margin-top:4px; }
+  .info a { color:#1565c0; }
+  #map { height:calc(100vh - 150px); min-height:420px; border-radius:12px; border:1px solid var(--line); }
+  button { margin-bottom:8px; padding:6px 14px; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; }
+  @media (max-width:860px) { main { grid-template-columns:1fr; } #map { height:55vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vehicle Accident &amp; Driver Behaviour Monitor</h1>
+  <span id="conn">Connecting...</span>
+</header>
+<div id="banner"></div>
+
+<main>
+  <section>
+    <div class="card">
+      <div class="row">
+        <strong id="devname">Device</strong>
+        <span id="status" class="pill" style="background:#888">...</span>
+      </div>
+      <div class="grid2">
+        <div><div class="k">State</div><div class="v" id="state">-</div></div>
+        <div><div class="k">GPS fix</div><div class="v" id="fix">-</div></div>
+        <div><div class="k">Speed</div><div class="v" id="speed">-</div></div>
+        <div><div class="k">Acceleration</div><div class="v" id="g">-</div></div>
+        <div><div class="k">Satellites / HDOP</div><div class="v" id="sats">-</div></div>
+        <div><div class="k">Harsh events</div><div class="v" id="harsh">-</div></div>
+      </div>
+      <div class="k" style="margin-top:12px">Position</div>
+      <div id="pos">-</div>
+      <div class="k" style="margin-top:8px">Last update from device</div>
+      <div id="upd">-</div>
+    </div>
+
+    <div class="card">
+      <div class="row"><strong>Alerts</strong><span id="count" class="muted"></span></div>
+      <div id="alerts"><div class="muted">No alerts yet.</div></div>
+    </div>
+  </section>
+
+  <section>
+    <button id="fitBtn">Show all on map</button>
+    <div id="map"></div>
+  </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const DB = "https://accident-detection-6d884-default-rtdb.asia-southeast1.firebasedatabase.app";
+const DEVICE = "usmans_esp32-01";
+const POLL_MS = 3000;
+const ONLINE_MS = 20000;
+
+const map = L.map("map").setView([33.6046, 73.0059], 15);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+
+const $ = id => document.getElementById(id);
+const isNum = v => typeof v === "number" && isFinite(v);
+const validPos = (lat, lon) => isNum(lat) && isNum(lon) &&
+  Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+
+let liveMarker = null, firstFix = true, lastSig = null;
+const alertGroup = L.layerGroup().addTo(map);
+
+async function getJSON(path) {
+  const r = await fetch(DB + path + ".json", { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + " s ago";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  return Math.floor(s / 3600) + " h ago";
+}
+
+function renderLive(live) {
+  $("devname").textContent = DEVICE;
+  const st = $("status");
+  if (!live) { st.textContent = "NO DATA"; st.style.background = "#888"; return; }
+
+  const age = isNum(live.ts) ? Date.now() - live.ts : Infinity;
+  const online = age < ONLINE_MS;
+  st.textContent = online ? "ONLINE" : "OFFLINE";
+  st.style.background = online ? "var(--ok)" : "#888";
+
+  const names = ["IDLE", "CRASH - COUNTDOWN", "ALERT ACTIVE"];
+  $("state").textContent = names[live.state] || "-";
+  $("fix").textContent = live.fix ? "Good" : "No fix";
+  $("speed").textContent = isNum(live.speed) ? live.speed.toFixed(1) + " km/h" : "-";
+  $("g").textContent = isNum(live.g) ? live.g.toFixed(2) + " g" : "-";
+  $("sats").textContent = (isNum(live.sats) ? live.sats : "-") + " / " +
+                          (isNum(live.hdop) ? live.hdop.toFixed(1) : "-");
+  $("harsh").textContent = isNum(live.harsh) ? live.harsh : "-";
+  $("upd").textContent = isNum(live.ts)
+    ? new Date(live.ts).toLocaleTimeString() + " (" + ago(age) + ")" : "-";
+
+  const b = $("banner");
+  b.className = "";
+  if (online && live.state === 1) {
+    b.className = "crash"; b.textContent = "Crash detected - driver has 10 s to cancel";
+  } else if (online && live.state === 2) {
+    b.className = "alert"; b.textContent = "ALERT ACTIVE - driver needs help";
+  }
+
+  if (live.fix && validPos(live.lat, live.lon)) {
+    $("pos").textContent = live.lat.toFixed(6) + ", " + live.lon.toFixed(6);
+    const ll = [live.lat, live.lon];
+    if (!liveMarker) {
+      liveMarker = L.circleMarker(ll, { radius: 9, color: "#fff", weight: 2,
+        fillColor: "#1565c0", fillOpacity: 1 }).addTo(map).bindTooltip("Vehicle (live)");
+    } else {
+      liveMarker.setLatLng(ll);
+    }
+    if (firstFix) { map.setView(ll, 16); firstFix = false; }
+  } else {
+    $("pos").textContent = "No GPS fix";
+  }
+}
+
+function renderAlerts(data) {
+  const list = Object.entries(data || {})
+    .filter(([, a]) => a && typeof a === "object")
+    .map(([id, a]) => ({ id, ...a }))
+    .sort((x, y) => (y.ts || 0) - (x.ts || 0));
+
+  $("count").textContent = list.length + " total";
+  const sig = list.map(a => a.id).join(",");
+  if (sig === lastSig) return;
+  lastSig = sig;
+
+  const box = $("alerts");
+  box.replaceChildren();
+  alertGroup.clearLayers();
+
+  if (!list.length) {
+    const d = document.createElement("div");
+    d.className = "muted"; d.textContent = "No alerts yet.";
+    box.append(d);
+    return;
+  }
+
+  list.forEach(a => {
+    const type = a.type === "ACCIDENT" ? "ACCIDENT" : "SOS";
+    const color = type === "ACCIDENT" ? "#d32f2f" : "#f57c00";
+    const when = isNum(a.ts) ? new Date(a.ts).toLocaleString() : "-";
+    const hasPos = a.has_pos === true && validPos(a.lat, a.lon);
+
+    const item = document.createElement("div");
+    item.className = "alert-item " + type;
+
+    const top = document.createElement("div");
+    top.className = "row";
+    const tag = document.createElement("span");
+    tag.className = "pill"; tag.style.background = color; tag.textContent = type;
+    const time = document.createElement("span");
+    time.className = "muted"; time.textContent = when;
+    top.append(tag, time);
+
+    const parts = [];
+    if (isNum(a.peak_g) && a.peak_g > 0) parts.push("peak " + a.peak_g.toFixed(1) + " g");
+    if (isNum(a.speed)) parts.push(a.speed.toFixed(0) + " km/h");
+    if (isNum(a.sats)) parts.push(a.sats + " sats");
+    const info = document.createElement("div");
+    info.className = "info";
+    info.textContent = parts.join(" · ") || "-";
+
+    const loc = document.createElement("div");
+    loc.className = "info";
+
+    if (hasPos) {
+      let t = a.lat.toFixed(5) + ", " + a.lon.toFixed(5);
+      if (a.live_fix === false) {
+        t += " (last known" + (isNum(a.age_s) ? ", " + a.age_s + " s old" : "") + ")";
+      }
+      loc.textContent = t + " ";
+      const link = document.createElement("a");
+      link.href = "https://maps.google.com/?q=" + a.lat + "," + a.lon;
+      link.target = "_blank"; link.rel = "noopener";
+      link.textContent = "Open in Google Maps";
+      link.addEventListener("click", e => e.stopPropagation());
+      loc.append(link);
+
+      const m = L.circleMarker([a.lat, a.lon], { radius: 9, color: "#fff", weight: 2,
+        fillColor: color, fillOpacity: 1 }).addTo(alertGroup);
+      m.bindPopup(type + " - " + when);
+      item.addEventListener("click", () => { map.setView([a.lat, a.lon], 17); m.openPopup(); });
+    } else {
+      loc.textContent = "No position available";
+    }
+
+    item.append(top, info, loc);
+    box.append(item);
+  });
+}
+
+$("fitBtn").addEventListener("click", () => {
+  const pts = [];
+  if (liveMarker) pts.push(liveMarker.getLatLng());
+  alertGroup.eachLayer(l => pts.push(l.getLatLng()));
+  if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 17 });
+});
+
+async function refresh() {
+  try {
+    const [live, alerts] = await Promise.all([
+      getJSON("/devices/" + DEVICE + "/live"),
+      getJSON("/alerts")
+    ]);
+    renderLive(live);
+    renderAlerts(alerts);
+    $("conn").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    $("conn").textContent = "Connection problem: " + e.message;
+  }
+}
+refresh();
+setInterval(refresh, POLL_MS);
+</script>
+</body>
+</html>
