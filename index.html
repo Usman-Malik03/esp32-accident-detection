@@ -65,6 +65,19 @@
     </div>
 
     <div class="card">
+      <div class="row">
+        <strong>Driver behaviour</strong>
+        <span id="score" class="pill" style="background:#888">-</span>
+      </div>
+      <div class="grid2">
+        <div><div class="k">Harsh braking</div><div class="v" id="brake">-</div></div>
+        <div><div class="k">Harsh acceleration</div><div class="v" id="accel">-</div></div>
+        <div><div class="k">Harsh cornering</div><div class="v" id="corner">-</div></div>
+        <div><div class="k">Overspeed</div><div class="v" id="over">-</div></div>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="row"><strong>Alerts</strong><span id="count" class="muted"></span></div>
       <div id="alerts"><div class="muted">No alerts yet.</div></div>
     </div>
@@ -129,6 +142,21 @@ function renderLive(live) {
   $("harsh").textContent = isNum(live.harsh) ? live.harsh : "-";
   $("upd").textContent = isNum(live.ts)
     ? new Date(live.ts).toLocaleTimeString() + " (" + ago(age) + ")" : "-";
+
+  /* driver behaviour */
+  const cnt = (id, v) => { $(id).textContent = isNum(v) ? v : "-"; };
+  cnt("brake", live.brake);
+  cnt("accel", live.accel);
+  cnt("corner", live.corner);
+  cnt("over", live.over);
+  const sc = $("score");
+  if (isNum(live.score)) {
+    sc.textContent = "Score " + live.score;
+    sc.style.background = live.score >= 80 ? "var(--ok)" : live.score >= 50 ? "var(--warn)" : "var(--bad)";
+  } else {
+    sc.textContent = "-";
+    sc.style.background = "#888";
+  }
 
   const b = $("banner");
   b.className = "";
