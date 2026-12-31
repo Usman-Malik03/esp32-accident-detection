@@ -117,7 +117,7 @@ Score starts at 100 and resets on reboot.
 ## Dashboard setup
 
 1. Create a Firebase project and a Realtime Database.
-2. In `dashboard/index.html`, set `DB` to your database URL and `DEVICE` to the same value as `DEVICE_ID`.
+2. In `index.html`, set `DB` to your database URL and `DEVICE` to the same value as `DEVICE_ID`.
 3. Publish the file with GitHub Pages, or open it in a browser.
 
 The device sends live data every 5 seconds to `/devices/<DEVICE_ID>/live` and alerts to `/alerts`. The dashboard polls every 3 seconds and uses Leaflet with OpenStreetMap.
@@ -130,8 +130,7 @@ The device sends live data every 5 seconds to `/devices/<DEVICE_ID>/live` and al
 ├── main/
 │   ├── CMakeLists.txt
 │   └── main.c
-├── dashboard/
-│   └── index.html
+├── index.html
 ├── hardware/
 │   ├── circuit_diagram.png
 │   └── circuit_diagram.svg
