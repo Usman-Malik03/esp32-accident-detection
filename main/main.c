@@ -1,3 +1,4 @@
+/* ESP32 vehicle accident detection and driver behaviour monitor */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
